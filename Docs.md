@@ -25,17 +25,16 @@ This project renders simple scenes (sphere, plane, cube, cylinder) with diffuse 
 ## Project Structure
 .
 ├── image.ppm             # rendered image
-├── main.rs               # CLI, image loop, scene selection, brightness
-├── main.rs.old
+├── main.rs               # CLI, scene setup, brightness, render loop
 ├── ppm
-│   └── mod.rs
+│   └── mod.rs            # PPM writer (create file + write pixels)
 └── tracer
-    ├── camera.rs         # camera::new, camera::get_ray
-    ├── color.rs          # color alias + PPM conversion
-    ├── hit.rs            # HitRecord, Hittable, HittableList
+    ├── camera.rs         # camera + rays
+    ├── color.rs          # Color = Point + PPM helpers
+    ├── hit.rs            # Hittable trait + HittableList
     ├── mod.rs            
-    ├── point.rs          # Vec3 helpers, ops, rotation_in_deg
-    ├── ray.rs            # Ray + ray_color shading
+    ├── point.rs          # 3D vector math (+ rotation helpers, randoms)
+    ├── ray.rs            # ray_color (shading, shadows, reflection)
     └── shape.rs          # All shapes + Reflect type
 
 ## How to run
@@ -53,7 +52,14 @@ This project renders simple scenes (sphere, plane, cube, cylinder) with diffuse 
 
     -b <0.0..1.0> sets global brightness.
 
-Output is written to image.ppm in the project root.
+Output is written to image.ppm in the project root with this header
+
+```
+    P3
+    <width> <height>
+    255
+
+```
 
 ## Scenes (built-in)
 0: Single sphere over ground
@@ -191,8 +197,9 @@ Common issues :
 this project writes a plain PPM(P3) file named *image.ppm*. You can view it in root.
 
 ## Performance tips
-- use *cargo run --release* for final renders.
+- use *cargo run --release* for final renders as rendering time grows with resolution. Use debug while testing, release for finals.
 - lower the number of light bounces in *main.rs* for speed.
 - Debug builds use a smaller resolution automatically.
+
 
 

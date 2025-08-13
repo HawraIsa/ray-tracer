@@ -1,105 +1,87 @@
-## rt
+# RT - Ray Tracer
 
-There are two ways to render a 3d scene into a 2d image: `rasterization`, which converts the shapes and geometric figures to pixels and applies calculations to obtain the color, the shadows, the refraction, etc... of those pixels. The other method is called `ray tracing` and consists in drawing each pixel with its color, shadows, refraction, reflection, etc.... already present from the start.
+RT is a small ray tracer that renders simple 3D scenes (sphere, cube, cylinder, plane) into a 2D PPM image.
+It supports basic lighting (brightness + shadows) and a simple reflection mode.
 
-Imagine a camera pointing at a scene, and from that camera, a bunch of rays are coming, which bounce from object to object until they reach the light source (lamp, sun, etc...). This is basically how a ray tracer works.
+`Default output file: image.ppm`
 
-In `ray tracing` each of these rays can be seen as a pixel in the image captured by the camera. Recursively the ray tracer will calculate where the light comes from in that pixel, allowing to give that pixel a color with some shadow aspect, some refraction aspect, and so on.
+## Table of contents
+- [QuickStart](#quick-start)
+- [CLI_flags](#cli-flags)
+- [Resolution](#resolution)
+- [Built-inScenes](#built-in-scenes)
+- [Cargo-Run-examples](#examples)
+- [How-it-works](#how-to-works)
+- [Main-modules](#main-modules)
+- [Documentation](#documentaion)
 
-To understand better how ray tracing works, it is highly suggested that you search online this subject, as it can get quite complicated.
 
-Below is an example of an image which your ray tracer should be able to produce:
+## Quick Start
 
-![image.png](raytrace.png)
+```bash
+  # Fast (lower-resolution) debug build: 400×300
+  cargo run -- -s 2 -b 0.9
 
-> The image generated includes reflection that is one of the required bonus features. More information below.
-
-### Objectives
-
-In this project, you have to implement the ray tracer method in order to be able to render a computer generated image containing a few objects.
-
-When building your ray tracer, you have to take some points into consideration:
-
-- you need to be able to create at least 4 simple objects: a sphere, a cube, a flat plane and a cylinder.
-- your program must be able to change an object's location before creating the image. (Example: render a sphere with its center on the point (1,1,1)).
-- you have to be able to look at the same scene from different angles by moving the camera/point of view.
-- you also have to implement simple light management, which includes: different brightness and shadows.
-
-As your ray tracer will probably be a bit slow to render high resolution scenes, you should make 4 .ppm images for the auditors to evaluate. The scenarios of these 4 images that you have to create consist of:
-
-- A scene with a sphere;
-- A scene with a flat plane and a cube with lower brightness than in the sphere image;
-- A scene with one of each of all the objects (one cube, one sphere, one cylinder and one flat plane);
-- A scene like the previous one, but with the camera in another position (thus generating the same image from a different perspective).
-
-All the images should be in the format of 800x600. However, while testing, you should use smaller resolution images in order to reduce your rendering time (a 1200x1000 can take up to 40 mins to create). It would be best to consider the possibility of changing the output image's resolution easily.
-
-Another aspect you should consider is that the auditor will have to use your ray tracer, so make it as usable and optimized as possible. You should provide the auditor clear documentation.
-
-#### Documentation
-
-By documentation, we mean the explanation of how the ray tracer works and how to work with it, for example: how to create an object, how to change brightness in a scene, etc... After reading the documentation, a new user of your ray tracer has to be able to use it without much guessing work.
-
-You will have to create a [markdown](https://www.markdownguide.org/getting-started/) file, which will have to contain:
-
-- Explanation on the features of your ray tracer
-- Code examples and explanations on how to:
-  - create an instance of each object (a sphere, a cube, a flat plane and a cylinder)
-  - change the brightness
-  - change the camera position and angle
-
-### Instructions
-
-In order to render images you will create a [.ppm](https://www.cs.swarthmore.edu/~soni/cs35/f13/Labs/extras/01/ppm_info.html) file. A .ppm file consists of an image header and an image body. Example:
+  # High-quality release build: 800×600
+  cargo run --release -- -s 2 -b 0.9
 
 ```
-P3              \
-4 4              > Image Header
-255             /
-0 0 0           \
-0 0 0            \
-0 0 0            |
-255 0 255        |
-100 0 0          |
-0 255 175        |
-0 0 0            |
-0 0 0             > Image Body
-0 0 0            |
-0 0 0            |
-015 175          |
-0 0 0            |
-255 0 255        |
-0 0 0            |
-0 0 0            /
-255 255 255     /
+
+## CLI Flags
+  + `-s <index>` : choose a scene (see “Built-in scenes”).
+  + `-b <0.0..1.0>` : set brightness (global multiplier).
+
+## Resolution
+  + Debug builds render 400×300.
+  + Release builds render 800×600.
+  
+  * You can change these in main.rs (IMAGE_RES under the #[cfg(...)] blocks).
+
+## Built-in scenes
+
+  **Scene**  |            **What it shows**       |    **Notes**
+  ---------------------------------------------------------------------------
+  `0`        | A red sphere (over a ground plane) |   Reference image
+             |                                    |    
+  ---------------------------------------------------------------------------
+  `1`        | A plane + cube                     |   Auto-dims to `0.5`
+             |                                    |   brightness if `-b` 
+             |                                    |   is not passed
+  ---------------------------------------------------------------------------
+  `2`        | All objects: 1 cube, 1 sphere,     |   Main demo
+             |    1 cylindar, and a plane         |
+             |                                    |    
+  ---------------------------------------------------------------------------
+  `3`        | Same as scene 2, but with the      |   Main demo but with
+             |    camera moved.                   |   different perspective
+             |                                    |    
+  ---------------------------------------------------------------------------
+
+
+## Examples
+
+```bash
+
+  cargo run -- -s 0 -b 1.0              # sphere
+  cargo run -- -s 1                     # plane + cube (auto brightness 0.5)
+  cargo run -- -s 2 -b 0.9              # all objects
+  cargo run -- -s 3 -b 0.9              # all objects, camera moved
+
 ```
 
-The image header consists of three lines:
+## How to works
+  1. we shoot a `ray per pixel` from a virtual camera into the scene.
+  2. each object implements `Hittable::hit(...)`, so we can test ray object intersections.
+  3. when a ray hits: we shade the point (color + simple shadows). the function `ray_color`(in tracer/ray.rs) does this, with a small recursion limit (bounces).
 
-- The first one is the image format: what type of PPM (full color, ASCII encoding) image it is. P3 stands for the Portable PixMap type, so you will be using this one.
-- The following stands for how many columns and rows of pixels the image will contain.
-- The third line is the maximum color value, 255 is the most common value since the rgb color code is very well known.
+  ## Main modules
 
-All the other lines below are the rgb values for each pixel, for example the first line of the image body represents a black pixel (rgb(0,0,0) -> black). Each line represents one pixel, starting on the top left corner transitioning to the right and, in this case, the fifth line is the pixel in the first row on the second column.
+  + **tracer/shape.rs** : Sphere, Cube, Cylinder, Plane ( + Reflect_type).
+  + **tracer/camera.rs**: Camera + get_ray
+  + **tracer/ray.rs**   : ray_color (shading, shadows, reflection).
+  + **ppm/mod.rs**      : write `P3` PPM files (create_ppm_file, write_color_to_file).
 
-So with this in mind, you will have to make an algorithm that fills a file by printing each line. You can use the cargo command this way: `cargo run > output.ppm`. This will print the standard output to the file `output.ppm`.
+  ## Documentaion
 
-In order to create the previously mentioned objects, you will need to search online for documentation about the geometrics of each.
+    in `Docs.md`
 
-### Bonus
-
-As bonus for this project you can implement:
-
-- Textures to the surfaces of the objects
-- Reflection and refraction effects on the objects (make them shiny or reflective)
-- Add particles
-- Add fluids
-
-Consider putting your bonuses behind command-line flags to achieve a reasonable performance standard defined above. For example, to render textures on your image, you can use a flag -t. Otherwise, textures will be ignored.
-
-This project will help you learn about:
-
-- [Ray Tracing](<https://en.wikipedia.org/wiki/Ray_tracing_(graphics)>)
-- Computer generated imagery (CGI)
-- Algorithms
-- Geometry and maths
