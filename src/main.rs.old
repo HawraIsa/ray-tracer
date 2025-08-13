@@ -1,0 +1,336 @@
+// mod ppm;
+// mod tracer;
+
+// use crate::ppm::generate;
+// // use crate::tracer;
+
+const IMAGE_PATH: &str = "image.ppm";
+
+// // will use different resolution based on if using debug mode or not to improve performance
+// #[cfg(debug_assertions)]
+// const IMAGE_RES: (i32, i32) = (400, 300);
+// #[cfg(not(debug_assertions))]
+// const IMAGE_RES: (i32, i32) = (800, 600);
+
+// fn main() {
+//     println!("Started rendering image");
+//     let res = generate(IMAGE_PATH, IMAGE_RES.0, IMAGE_RES.1); // generate the image file
+//     if res.is_ok() {
+//         println!("Done.");
+//     } else if res.is_err() {
+//         eprintln!("{}", res.unwrap_err());
+//     }
+// }
+
+use std::{f64::consts::PI, fs::File, io::Write, ops::{Add, Div, Mul, Neg, Rem, Sub}};
+
+use rand::Rng;
+
+#[derive(Copy, Clone)]
+struct Vec3 {        // Usage: time ./smallpt 5000 && xv image.ppm 
+   pub x: f64, pub y: f64, pub z: f64,                // position, also color (r,g,b) 
+}
+
+impl Vec3 {
+    const fn default() -> Vec3 {
+        Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    }
+
+    pub fn length(&self) -> f64 {
+        return f64::sqrt(self.length_squared());
+    }
+
+    pub fn length_squared(&self) -> f64 {
+        return self.x * self.x + self.y * self.y + self.z * self.z;
+    }
+
+    pub fn norm(self) -> Vec3 {
+        let length = self.length();
+        return self * (1.0/length);
+    }
+}
+
+impl Add for Vec3 {
+    type Output = Vec3;
+    fn add(self, other: Vec3) -> Vec3 {
+        Vec3 {
+            x: self.x + other.x,
+            y: self.y + other.y,
+            z: self.z + other.z,
+        }
+    }
+}
+
+impl Mul for Vec3 {
+    type Output = Vec3;
+    fn mul(self, other: Vec3) -> Vec3 {
+        Vec3 {
+            x: self.x * other.x,
+            y: self.y * other.y,
+            z: self.z * other.z,
+        }
+    }
+}
+
+impl Mul<f64> for Vec3 {
+    type Output = Vec3;
+    fn mul(self, t: f64) -> Vec3 {
+        Vec3 {
+            x: self.x * t,
+            y: self.y * t,
+            z: self.z * t,
+        }
+    }
+}
+
+impl Mul<Vec3> for f64 {
+    type Output = Vec3;
+    fn mul(self, p: Vec3) -> Vec3 {
+        Vec3 {
+            x: self * p.x,
+            y: self * p.y,
+            z: self * p.z,
+        }
+    }
+}
+
+impl Div<f64> for Vec3 {
+    type Output = Vec3;
+    fn div(self, v: f64) -> Vec3 {
+        Vec3 {
+            x: self.x / v,
+            y: self.y / v,
+            z: self.z / v,
+        }
+    }
+}
+
+impl Sub for Vec3 {
+    type Output = Vec3;
+    fn sub(self, other: Vec3) -> Vec3 {
+        Vec3 {
+            x: self.x - other.x,
+            y: self.y - other.y,
+            z: self.z - other.z,
+        }
+    }
+}
+
+impl Neg for Vec3 {
+    type Output = Vec3;
+
+    fn neg(self) -> Vec3 {
+        return Vec3 {
+            x: -self.x,
+            y: -self.y,
+            z: -self.z,
+        };
+    }
+}
+
+impl Rem for Vec3 {
+    type Output = Vec3;
+    fn rem(self, other: Vec3) -> Vec3 {
+        // y*b.z-z*b.y
+        // z*b.x-x*b.z
+        // x*b.y-y*b.x
+        return Vec3 { 
+            x: self.y * other.z - self.z * other.y, 
+            y: self.z * other.x - self.x * other.z,
+            z: self.x * other.y - self.y * other.x
+        };
+    } 
+}
+
+// dot product of the two Vecs, sum of products
+fn dot(f: Vec3, o: Vec3) -> f64 {
+    return f.x * o.x + f.y * o.y + f.z * o.z;
+}
+
+
+#[derive(Copy, Clone)]
+struct Ray { o: Vec3, d: Vec3 }
+
+impl Ray {
+    // Ray(Vec o_, Vec d_) : o(o_), d(d_) {}
+}
+
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum Refl_t { DIFF, SPEC, REFR }  // material types, used in radiance() 
+
+#[derive(Copy, Clone)]
+struct Sphere { 
+    rad: f64,       // radius 
+    p: Vec3, e: Vec3, c: Vec3,      // position, emission, color 
+    refl: Refl_t,      // reflection type (DIFFuse, SPECular, REFRactive)
+}
+
+impl Sphere {
+    fn intersect(self, r: &Ray) -> f64 { // returns distance, 0 if nohit 
+        let op = self.p-r.o; // Solve t^2*d.d + 2*t*(o-p).d + (o-p).(o-p)-R^2 = 0 
+        let mut t: f64;
+        let eps= 1e-4;
+        let b = dot(op, r.d);
+        let mut det= b*b-dot(op,op) + self.rad * self.rad;
+        if det < 0.0 {
+            return 0.0;
+        } else {
+            det = f64::sqrt(det); 
+            t = b-det;
+            return match t > eps {
+                true => t,
+                false => {
+                    t=b+det;
+                    return match t > eps {
+                    true => t,
+                    false => 0.0
+                };}
+            }; 
+        }
+    }
+}
+
+fn intersect(r: &Ray, t: f64, spheres: &Vec<Sphere>) -> (bool, usize) { 
+    let mut d;
+    let mut t = 1e20;
+    let inf= t;
+    let mut id: usize = 0; // id of intersected object 
+    for (i, s) in spheres.iter().enumerate().rev() {
+        d = s.intersect(r);
+        if d < t {
+            t = d;
+            id = i;
+        }
+    }
+    return (t < inf, id); 
+}
+
+fn radiance(r: &Ray, mut depth: i32, Xi: u16, spheres: &Vec<Sphere>) -> Vec3 { 
+    let t: f64 = 1e20; // distance to intersection 
+    let (inter, id) = intersect(r, t, spheres);
+    if !inter { // if miss, return sun color
+        return Vec3{x: 1.0, y: 1.0, z: 0.9};
+    }
+
+    let obj: &Sphere = &spheres[id]; // the hit object 
+    let x: Vec3 = r.o+r.d*t;
+    let n= (x-obj.p).norm();
+    let nl= match dot(n, r.d) < 0.0 { true => n, false => n*-1.0}; 
+    let mut f= obj.c; 
+    let p: f64 = if f.x>f.y && f.x>f.z { f.x } else if  f.y>f.z { f.y}  else  {f.z}; // max refl 
+    
+    depth += 1;
+    if depth>5 {
+        if (random(Xi)) <p {
+            f=f*(1.0/p);
+        } else {
+            return obj.e;
+        } //R.R. 
+    }
+
+    if obj.refl == Refl_t::DIFF { // Ideal DIFFUSE reflection 
+        let r1 = 2.0 * PI * random(Xi);
+        let r2= random(Xi);
+        let r2s= f64::sqrt(r2); 
+        let w= nl;
+        let u= ((match f64::abs(w.x)>0.1 { true => Vec3{x: 0.0, y: 1.0, z: 0.0}, false => Vec3{x: 1.0, y: 0.0, z: 0.0}})%w).norm();
+        let v= w%u; 
+        let d = (u* f64::cos(r1)*r2s + v* f64::sin(r1)*r2s + w* f64::sqrt(1.0-r2)).norm(); 
+        return obj.e + f * radiance(&Ray{o:x,d:d},depth,Xi, spheres); 
+    } else if obj.refl == Refl_t::SPEC { // Ideal SPECULAR reflection 
+        return obj.e + f * (radiance(&Ray{o:x,d:r.d-n*2.0*dot(n,r.d)},depth,Xi, spheres)); 
+    }
+    let refl = Ray{o:x, d: r.d-n*2.0*dot(n,r.d)}; // Ideal dielectric REFRACTION 
+    let into = dot(n,nl)>0.0; // Ray from outside going in? 
+    let nc= 1.0;
+    let nt= 1.5;
+    let nnt= if into {nc/nt} else {nt/nc}; 
+    let ddn= dot(r.d, nl);
+    let cos2t= 1.0 -nnt*nnt*(1.0-ddn*ddn);
+    if cos2t < 0.0 { // Total internal reflection 
+        return obj.e + f * (radiance(&refl,depth,Xi, spheres)); 
+    }
+    let tdir = (r.d*nnt - n*((if into {1.0} else {-1.0})*(ddn*nnt+f64::sqrt(cos2t)))).norm(); 
+    let a=nt-nc;
+    let b=nt+nc;
+    let R0=a*a/(b*b);
+    let c = 1.0 - (if into {-ddn} else {dot(tdir,n)}); 
+    let Re=R0+(1.0-R0)*c*c*c*c*c;
+    let Tr=1.0-Re;
+    let P=0.25+0.5*Re;
+    let RP=Re/P;
+    let TP=Tr/(1.0-P);
+    
+    if depth > 2 {
+        if random(Xi) < P {
+            return radiance(&refl,depth,Xi, spheres)*RP;
+        } else {
+            return radiance(&Ray{o:x,d:tdir},depth,Xi,spheres)*TP;
+        }
+    } else {
+        return radiance(&refl,depth,Xi,spheres)*Re+radiance(&Ray{o:x,d:tdir},depth,Xi,spheres)*Tr; 
+    }
+}
+
+fn main() -> std::io::Result<()> { 
+    let spheres: Vec<Sphere> = vec![ //Scene: radius, position, emission, color, material 
+        Sphere{rad: 1e5, p: Vec3{x: 1e5+1.0, y:40.8,z: 81.6}, e: Vec3::default(),c:Vec3{ x: 0.75,y:0.25,z:0.25}, refl: Refl_t::DIFF},//Left 
+        Sphere{rad: 1e5, p: Vec3{x:-1e5+99.0,y:40.8,z:81.6}, e: Vec3::default(),c:Vec3{x:0.25,y:0.25,z:0.75}, refl: Refl_t::DIFF},//Rght 
+        Sphere{rad: 1e5, p: Vec3{x:50.0,y:40.8,z: 1e5}, e: Vec3::default(), c: Vec3{x: 0.75, y: 0.75, z: 0.75} , refl: Refl_t::DIFF},//Back 
+        Sphere{rad: 1e5, p: Vec3{x:50.0,y:40.8,z:-1e5+170.0}, e: Vec3::default(), c: Vec3::default(),           refl: Refl_t::DIFF},//Frnt 
+        Sphere{rad: 1e5, p: Vec3{x:50.0, y:1e5,z: 81.6}, e:   Vec3::default(), c: Vec3{x:0.75,y:0.75,z:0.75}, refl:Refl_t::DIFF},//Botm 
+        Sphere{rad: 1e5, p: Vec3{x:50.0,y:-1e5+81.6,z:81.6}, e: Vec3::default(), c: Vec3{x:0.75,y:0.75,z:0.75},refl:Refl_t::DIFF},//Top 
+        Sphere{rad: 16.5, p: Vec3{x:27.0,y:16.5,z:47.0}, e:      Vec3::default(), c: Vec3{x:1.0,y:1.0,z:1.0}*0.999, refl: Refl_t::SPEC},//Mirr 
+        Sphere{rad: 16.5, p: Vec3{x:73.0,y:16.5,z:78.0}, e: Vec3::default(), c: Vec3{x:1.0,y:1.0,z:1.0}*0.999, refl: Refl_t::REFR},//Glas 
+        Sphere{rad: 600.0, p: Vec3{x:50.0,y:681.6-0.27,z:81.6}, e: Vec3{x:12.0,y:12.0,z:12.0}, c: Vec3::default(), refl: Refl_t::DIFF} //Lite 
+    ];
+
+    let w= 1024;
+    let h= 768; 
+    let samples = 5; // number of times each pixel is measured
+    let cam = Ray{o: Vec3{x:50.0, y:52.0, z:295.6}, d:Vec3{x: 0.0, y: -0.042612, z: -1.0}.norm()}; // cam pos, dir 
+    let cx= Vec3{x: w as f64 *0.5135/h as f64, y:0.0, z:0.0};
+    let cy= (cx%cam.d).norm()*0.5135;
+    let mut r = Vec3::default();
+    let mut c = vec![Vec3::default(); w*h];
+    for y in 0..h { // Loop over image rows 
+        print!("\rRendering ({} samples) {:.2}%", samples*4, 100.*y as f64/(h as f64-1.0)); 
+        let Xi = (y * y * y) as u16;
+        for x in 0..w { // Loop columns 
+            for sy in 0..2 { // 2x2 subpixel rows
+                let i = (h-y-1)*w+x;
+                for sx in 0..2 { // 2x2 subpixel cols
+                    // r = Vec3::default();
+                    for _ in 0..samples {
+                        let r1= 2.0 * random(Xi);
+                        let dx= if r1<1.0 {f64::sqrt(r1)-1.0} else {1.0-f64::sqrt(2.0-r1)}; 
+                        let r2= 2.0 * random(Xi);
+                        let dy= if r2 < 1.0  {f64::sqrt(r2)-1.0} else { 1.0-f64::sqrt(2.0-r2)};
+                        let d: Vec3 = cx*( ( (sx as f64+0.5 + dx)/2.0 + x as f64)/w as f64 - 0.5) + 
+                                cy*( ( (sy as f64 +0.5 + dy)/2.0 + y as f64)/h as f64 - 0.5) + cam.d;
+                        r = r + radiance(&Ray{o:cam.o+d*140.0,d:d.norm()}, 0, Xi, &spheres) * (1.0/samples as f64); 
+                    } // Camera rays are pushed ^^^^^ forward to start in interior 
+                    c[i] = c[i] + Vec3{x:clamp(r.x),y:clamp(r.y),z:clamp(r.z)} * 0.25; 
+                }
+            }
+        }
+    }
+    let mut file = File::create(IMAGE_PATH)?; // open the file
+    file.write(format!("P3\n{} {}\n255\n", w, h).as_bytes())?; // write the image header
+    for i in 0..(w*h) {
+        let _ = file.write(format!("{} {} {}\n", convert_to_256(c[i].x), convert_to_256(c[i].y), convert_to_256(c[i].z)).as_bytes());
+    }
+    return Ok(());
+} 
+
+fn random(x: u16) -> f64 {
+    return rand::rng().random::<f64>() * (x as f64);
+}
+
+fn convert_to_256(val: f64) -> i32 {
+    return ((256.0 * (val.clamp(0.0, 1.0))) as i32).clamp(0, 256);
+}
+
+fn clamp(x: f64) -> f64 {
+    return x.clamp( 0.0, 1.0);
+}

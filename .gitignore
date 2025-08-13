@@ -1,0 +1,5 @@
+/target
+*.ppm
+*/*.ppm
+image.ppm
+.DS_Store
